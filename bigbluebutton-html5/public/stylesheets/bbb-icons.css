@@ -398,4 +398,7 @@
 }
 .icon-bbb-unassigned:before {
   content: "\e97D";
+  }
+.icon-bbb-search:before {
+  content: "\e97E";
 }
