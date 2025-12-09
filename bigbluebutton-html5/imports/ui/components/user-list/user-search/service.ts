@@ -1,5 +1,5 @@
-export const isSearchEnabled = () => (
+export const isUserListSearchEnabled = () => (
   window.meetingClientSettings.public.userList.search.enabled
 );
 
-export default isSearchEnabled;
+export default isUserListSearchEnabled;

@@ -31,7 +31,7 @@ const LockViewersModal = styled(ModalSimple)`
 const Container = styled.div`
   padding: 1.14rem 2.25rem 1.14rem;
   border-top: 1px solid ${colorBorder};
-  border-bottom: 1px solid ${colorBorder};
+  ${({ $noBorderBottom }) => !$noBorderBottom && `border-bottom: 1px solid ${colorBorder};`}
   gap: 1rem;
 `;
 
@@ -158,6 +158,11 @@ const MaterialCheckbox = materialStyled(Checkbox)({
   },
 });
 
+const GuestPolicyContainer = styled.div`
+  display: flex;
+  flex-direction: column;
+`;
+
 export default {
   ToggleLabel,
   LockViewersModal,
@@ -177,4 +182,5 @@ export default {
   ButtonCancel,
   ButtonApply,
   MaterialCheckbox,
+  GuestPolicyContainer,
 };
