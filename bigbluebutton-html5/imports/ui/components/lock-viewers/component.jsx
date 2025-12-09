@@ -2,6 +2,7 @@ import React, { Component } from 'react';
 import { defineMessages, injectIntl, FormattedMessage } from 'react-intl';
 import PropTypes from 'prop-types';
 import Styled from './styles';
+import GuestPolicy from '/imports/ui/components/user-list/guest-management/waiting-users/guest-policy/component';
 
 const intlMessages = defineMessages({
   lockViewersTitle: {
@@ -23,6 +24,10 @@ const intlMessages = defineMessages({
   restrictParticipantsLabel: {
     id: 'app.lock-viewers.restrictParticipantsLabel',
     description: 'label for restricting participants section',
+  },
+  guestPolicyLabel: {
+    id: 'app.userList.userOptions.guestPolicyLabel',
+    description: 'Guest policy label',
   },
   featuresLable: {
     id: 'app.lock-viewers.featuresLable',
@@ -91,9 +96,22 @@ const propTypes = {
   intl: PropTypes.shape({
     formatMessage: PropTypes.func.isRequired,
   }).isRequired,
-  meeting: PropTypes.shape({}).isRequired,
+  meeting: PropTypes.shape({
+    usersPolicies: PropTypes.shape({
+      guestPolicy: PropTypes.string,
+    }).isRequired,
+    lockSettings: PropTypes.shape({}).isRequired,
+  }).isRequired,
   updateLockSettings: PropTypes.func.isRequired,
   updateWebcamsOnlyForModerator: PropTypes.func.isRequired,
+  updateGuestPolicy: PropTypes.func.isRequired,
+  isUserSearchEnabled: PropTypes.bool.isRequired,
+  isOpen: PropTypes.bool.isRequired,
+  onRequestClose: PropTypes.func.isRequired,
+  priority: PropTypes.string.isRequired,
+  isChatEnabled: PropTypes.bool.isRequired,
+  isPrivateChatEnabled: PropTypes.bool.isRequired,
+  isSharedNotesEnabled: PropTypes.bool.isRequired,
 };
 
 class LockViewersComponent extends Component {
@@ -105,6 +123,7 @@ class LockViewersComponent extends Component {
     this.state = {
       lockSettingsProps: lockSettings,
       usersProp: usersPolicies,
+      guestPolicy: usersPolicies.guestPolicy,
     };
   }
 
@@ -112,6 +131,10 @@ class LockViewersComponent extends Component {
     const { closeModal } = this.props;
 
     closeModal();
+  }
+
+  handlePolicyChange(guestPolicy) {
+    this.setState({ guestPolicy });
   }
 
   toggleLockSettings(property) {
@@ -140,15 +163,19 @@ class LockViewersComponent extends Component {
       intl,
       updateLockSettings,
       updateWebcamsOnlyForModerator,
+      updateGuestPolicy,
       isOpen,
       onRequestClose,
       priority,
       isChatEnabled,
       isPrivateChatEnabled,
       isSharedNotesEnabled,
+      meeting,
+      isUserSearchEnabled,
     } = this.props;
 
-    const { lockSettingsProps, usersProp } = this.state;
+    const { lockSettingsProps, usersProp, guestPolicy } = this.state;
+    const { usersPolicies } = meeting;
 
     return (
       <Styled.LockViewersModal
@@ -161,6 +188,19 @@ class LockViewersComponent extends Component {
           priority,
         }}
       >
+        { isUserSearchEnabled && (
+          <Styled.Container $noBorderBottom>
+            <Styled.Bold>
+              {intl.formatMessage(intlMessages.guestPolicyLabel)}
+            </Styled.Bold>
+            <Styled.GuestPolicyContainer>
+              <GuestPolicy
+                noAutoApply
+                onPolicyChange={(policy) => this.handlePolicyChange(policy)}
+              />
+            </Styled.GuestPolicyContainer>
+          </Styled.Container>
+        )}
         <Styled.Container>
           <Styled.Description>
             <FormattedMessage
@@ -402,6 +442,9 @@ class LockViewersComponent extends Component {
               onClick={() => {
                 updateLockSettings(lockSettingsProps);
                 updateWebcamsOnlyForModerator(usersProp.webcamsOnlyForModerator);
+                // Only call the updateGuestPolicy if there was a change, otherwise a notification
+                // will be shown even if there was no change
+                if (guestPolicy !== usersPolicies.guestPolicy) updateGuestPolicy(guestPolicy);
                 closeModal();
               }}
               data-test="applyLockSettings"
