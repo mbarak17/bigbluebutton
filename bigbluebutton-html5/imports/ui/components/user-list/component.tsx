@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useCallback } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useLazyQuery } from '@apollo/client';
 import Trigger from '/imports/ui/components/common/control-header/right/component';
@@ -85,15 +85,10 @@ const UserList: React.FC<UserListComponentProps> = () => {
     }
   }, [users]);
 
-  const renderGuestManagement = () => {
+  const renderGuestManagement = useCallback(() => {
     if (!currentUserData?.isModerator || meetingInfo?.isBreakout) return null;
-    return (
-      <>
-        <GuestManagement />
-        <Styled.Separator />
-      </>
-    );
-  };
+    return <GuestManagement />;
+  }, [currentUserData, meetingInfo]);
 
   const renderScrollableSection = () => {
     if (hasRaisedHands) {

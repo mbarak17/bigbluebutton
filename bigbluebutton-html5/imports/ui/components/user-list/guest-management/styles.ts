@@ -1,5 +1,5 @@
 import styled from 'styled-components';
-import { Select, ButtonBase } from '@mui/material';
+import { ButtonBase } from '@mui/material';
 import {
   colorGrayDark,
   colorWhite,
@@ -13,6 +13,9 @@ import {
 import {
   contentSidebarBorderRadius,
 } from '/imports/ui/stylesheets/styled-components/general';
+import {
+  Separator as BaseSeparator,
+} from '/imports/ui/components/sidebar-content/styles';
 
 export const GuestManagementContainer = styled.div`
   border-radius: ${contentSidebarBorderRadius};
@@ -121,24 +124,7 @@ export const ExpandedContent = styled.div`
   }
 `;
 
-export const GuestPolicyContainer = styled.div`
-  display: flex;
-  gap: 0.5rem;
-  align-items: flex-start;
-  flex-direction: column;
-  width: 100%;
-  margin-top: 0.5rem;
-  padding-bottom: 0.5rem;
-`;
-
-export const GuestPolicySelector = styled(Select)`
-  height: 2.5rem;
-  border-radius: 0.5rem !important;
-  width: 100%;
-  fieldset {
-    border-color: ${colorGrayDark} !important;
-  }
-`;
+const Separator = styled(BaseSeparator)``;
 
 export default {
   GuestManagementContainer,
@@ -149,6 +135,5 @@ export default {
   TitleText,
   ExpandIcon,
   ExpandedContent,
-  GuestPolicyContainer,
-  GuestPolicySelector,
+  Separator,
 };

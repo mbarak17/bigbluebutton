@@ -1,4 +1,10 @@
-import React, { useContext, useEffect, useRef } from 'react';
+import React, {
+  useContext,
+  useEffect,
+  useRef,
+  useMemo,
+  useCallback,
+} from 'react';
 import * as PluginSdk from 'bigbluebutton-html-plugin-sdk';
 import useDeduplicatedSubscription from '/imports/ui/core/hooks/useDeduplicatedSubscription';
 import { setLocalUserList, useLoadedUserList } from '/imports/ui/core/hooks/useLoadedUserList';
@@ -22,6 +28,7 @@ interface UserListParticipantsContainerProps {
   isLastItem: boolean;
   restOfUsers: number;
   setVisibleUsers: React.Dispatch<React.SetStateAction<{ [key: number]: User[]; }>>;
+  searchQuery: string;
 }
 
 interface UsersListParticipantsPage {
@@ -90,6 +97,7 @@ const UserListParticipantsPageContainer: React.FC<UserListParticipantsContainerP
   isLastItem,
   restOfUsers,
   setVisibleUsers,
+  searchQuery,
 }) => {
   const usersPerUserListPage = getUsersPerUserListPage();
   const offset = index * usersPerUserListPage;
@@ -113,31 +121,38 @@ const UserListParticipantsPageContainer: React.FC<UserListParticipantsContainerP
   const {
     data: usersData,
     loading: usersLoading,
-  } = useLoadedUserList({ offset, limit: limit.current }, (u) => u) as GraphqlDataHookSubscriptionResponse<Array<User>>;
+  } = useLoadedUserList({
+    offset,
+    limit: limit.current,
+    searchQuery: searchQuery ? `%${searchQuery}%` : '%',
+  }, (u) => u) as GraphqlDataHookSubscriptionResponse<Array<User>>;
 
-  const users = meeting && usersData
-    ? (usersData as User[]).filter((u: User) => {
-      const isInMeeting = u.meetingId === meeting?.meetingId;
-      if (!isInMeeting) {
-        logger.warn({
-          logCode: 'userlist_meetingid_mismatch',
-          extraInfo: {
-            name: u.name,
-            userId: u.userId,
-            meetingId: u.meetingId,
-            bot: u.bot,
-            disconnected: u.disconnected,
-            guest: u.guest,
-            isDialIn: u.isDialIn,
-            isModerator: u.isModerator,
-            loggedOut: u.loggedOut,
-            presenter: u.presenter,
-          },
-        }, 'userlist: meetingId mismatch, filtering out user');
-      }
-      return isInMeeting;
-    })
-    : [];
+  const filterUsersByMeeting = useCallback((userList: User[]) => userList.filter((u: User) => {
+    const isInMeeting = u.meetingId === meeting?.meetingId;
+    if (!isInMeeting) {
+      logger.warn({
+        logCode: 'userlist_meetingid_mismatch',
+        extraInfo: {
+          name: u.name,
+          userId: u.userId,
+          meetingId: u.meetingId,
+          bot: u.bot,
+          disconnected: u.disconnected,
+          guest: u.guest,
+          isDialIn: u.isDialIn,
+          isModerator: u.isModerator,
+          loggedOut: u.loggedOut,
+          presenter: u.presenter,
+        },
+      }, 'userlist: meetingId mismatch, filtering out user');
+    }
+    return isInMeeting;
+  }), [meeting?.meetingId]);
+
+  let users: User[] = [];
+  if (meeting && usersData) {
+    users = filterUsersByMeeting(usersData as User[]);
+  }
 
   const { data: currentUser, loading: currentUserLoading } = useCurrentUser((c: Partial<User>) => ({
     userId: c.userId,
@@ -187,7 +202,30 @@ const UserListParticipantsPageContainer: React.FC<UserListParticipantsContainerP
     };
   }, []);
 
-  if (usersLoading || meetingLoading || !meeting || currentUserLoading || presentationLoading) {
+  // create a stable meeting prop so child receives a stable reference when
+  // nothing relevant changed
+  const meetingProp = useMemo(() => ({
+    meetingId: meeting?.meetingId ?? '',
+    isBreakout: !!meeting?.isBreakout,
+    lockSettings: (meeting?.lockSettings ?? ({} as LockSettings)) as LockSettings,
+    usersPolicies: (meeting?.usersPolicies ?? ({} as UsersPolicies)) as UsersPolicies,
+  }), [meeting?.meetingId, meeting?.isBreakout, meeting?.lockSettings, meeting?.usersPolicies]);
+
+  const displayUsers = useMemo(() => {
+    const usersWithoutCurrent = users.filter((u: User) => u.userId !== currentUser?.userId);
+    if (offset === 0 && !searchQuery) {
+      return [currentUser as User, ...usersWithoutCurrent];
+    }
+    return usersWithoutCurrent;
+  }, [offset, currentUser, users, searchQuery]);
+
+  const isLoading = usersLoading
+    || meetingLoading
+    || !meeting
+    || currentUserLoading
+    || presentationLoading;
+
+  if (isLoading) {
     return Array.from({ length: isLastItem ? restOfUsers : usersPerUserListPage }).map((_, i) => (
       <Styled.UserListItem key={`not-visible-item-${i + 1}`}>
         {/* eslint-disable-next-line */}
@@ -196,29 +234,14 @@ const UserListParticipantsPageContainer: React.FC<UserListParticipantsContainerP
     ));
   }
 
-  const currentUserIndex = users.findIndex((u: User) => u.userId === currentUser?.userId);
-
-  if (currentUserIndex !== -1) {
-    users.splice(currentUserIndex, 1);
-  }
-
-  if (offset === 0) {
-    users.unshift(currentUser as User);
-  }
-
   if (!meeting || !currentUser) {
     return null;
   }
 
   return (
     <UsersListParticipantsPage
-      users={users ?? []}
-      meeting={{
-        meetingId: meeting.meetingId!,
-        isBreakout: !!meeting.isBreakout,
-        lockSettings: meeting.lockSettings as LockSettings ?? {},
-        usersPolicies: (meeting.usersPolicies as UsersPolicies) ?? {},
-      }}
+      users={displayUsers ?? []}
+      meeting={meetingProp}
       currentUser={currentUser ?? {}}
       pageId={pageId ?? ''}
       offset={offset}
