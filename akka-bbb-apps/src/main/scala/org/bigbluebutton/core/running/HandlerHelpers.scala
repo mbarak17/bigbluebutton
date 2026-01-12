@@ -16,22 +16,23 @@ import org.bigbluebutton.core.util.TimeUtil
 
 trait HandlerHelpers extends SystemConfiguration {
 
-  def breakoutRoomExtId(breakoutRoomId: String): String = {
-    val lastHyphenIdx = breakoutRoomId.lastIndexOf('-')
-    if (lastHyphenIdx == -1) breakoutRoomId else breakoutRoomId.substring(0, lastHyphenIdx)
+  def extractMainRoomInternalUserId(breakoutRoomUserId: String): String = {
+    val lastHyphenIdx = breakoutRoomUserId.lastIndexOf('-')
+    if (lastHyphenIdx == -1) breakoutRoomUserId else breakoutRoomUserId.substring(0, lastHyphenIdx)
   }
 
-  def matchByBreakoutRoomId[T](breakoutRoomId: String, items: Vector[T])(extractExternId: T => String): Vector[T] = {
-    val userExtId = breakoutRoomExtId(breakoutRoomId)
-    items.filter(item => extractExternId(item) == userExtId)
+  def matchByBreakoutRoomExtUserId[T](breakoutRoomExtUserId: String, users: Vector[T])(extractInternalUserId: T => String): Vector[T] = {
+    // The external id of the user in the breakout is the internal id of the user in the main room appended by the room sequence
+    val mainRoomInternalUserId = extractMainRoomInternalUserId(breakoutRoomExtUserId)
+    users.filter(user => extractInternalUserId(user) == mainRoomInternalUserId)
   }
 
-  def matchByBreakoutRoomId(breakoutRoomId: String, users: Users2x): Option[UserState] = {
-    matchByBreakoutRoomId(breakoutRoomId, Users2x.findAll(users))(_.extId).headOption
+  def findUserInMainRoom(breakoutRoomExtUserId: String, users: Users2x): Option[UserState] = {
+    matchByBreakoutRoomExtUserId(breakoutRoomExtUserId, Users2x.findAll(users))(_.intId).headOption
   }
 
-  def matchByBreakoutRoomId(breakoutRoomId: String, users: RegisteredUsers): Vector[RegisteredUser] = {
-    matchByBreakoutRoomId(breakoutRoomId, RegisteredUsers.findAll(users))(_.externId)
+  def findUserInMainRoom(breakoutRoomExtUserId: String, users: RegisteredUsers): Vector[RegisteredUser] = {
+    matchByBreakoutRoomExtUserId(breakoutRoomExtUserId, RegisteredUsers.findAll(users))(_.id)
   }
 
   def sendUserLeftFlagUpdatedEvtMsg(
