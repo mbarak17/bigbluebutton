@@ -5,6 +5,7 @@ import {
   colorGrayLighter,
   colorGrayLightest,
   colorText,
+  colorGrayDark,
 } from '/imports/ui/stylesheets/styled-components/palette';
 import {
   xsPadding,
@@ -17,7 +18,7 @@ import {
   fontSizeSmall, textFontWeight,
 } from '/imports/ui/stylesheets/styled-components/typography';
 import { smallOnly } from '/imports/ui/stylesheets/styled-components/breakpoints';
-import { FormControlLabel, Switch } from '@mui/material';
+import { FormControlLabel, Switch, Select } from '@mui/material';
 import { styled as materialStyled } from '@mui/material/styles';
 import TextareaAutosize from 'react-autosize-textarea';
 import Button from '@mui/material/Button';
@@ -201,6 +202,25 @@ const GuestLobbyMessage = styled.div`
   font-style: italic;  
 `;
 
+export const GuestPolicyContainer = styled.div`
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  flex-direction: column;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding-bottom: 0.5rem;
+`;
+
+export const GuestPolicySelector = styled(Select)`
+  height: 2.5rem;
+  border-radius: 0.5rem !important;
+  width: 100%;
+  fieldset {
+    border-color: ${colorGrayDark} !important;
+  }
+`;
+
 export default {
   Panel,
   GuestLobbyMessageContainer,
@@ -211,4 +231,6 @@ export default {
   InputWrapper,
   NoMessageText,
   GuestLobbyMessage,
+  GuestPolicyContainer,
+  GuestPolicySelector,
 };

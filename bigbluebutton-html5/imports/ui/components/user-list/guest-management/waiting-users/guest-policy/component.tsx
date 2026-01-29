@@ -1,14 +1,21 @@
 import React, {
   ChangeEvent,
+  memo,
   useCallback,
   useEffect,
+  useMemo,
+  useState,
 } from 'react';
 import { useMutation } from '@apollo/client';
 import { defineMessages, useIntl } from 'react-intl';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import { MenuItem, SelectChangeEvent } from '@mui/material';
 import { useMeeting } from '/imports/ui/core/hooks/useMeeting';
 import KEYS from '/imports/utils/keys';
 import SendIcon from '@mui/icons-material/Send';
 import Tooltip from '/imports/ui/components/common/tooltip/component';
+import { SET_POLICY } from '/imports/ui/components/user-list/guest-management/waiting-users/mutations';
+import { notify } from '/imports/ui/services/notification';
 import {
   GET_GUEST_WAITING_USERS_SUBSCRIPTION,
   GuestWaitingUsers,
@@ -20,10 +27,23 @@ import useDeduplicatedSubscription from '/imports/ui/core/hooks/useDeduplicatedS
 import {
   SET_LOBBY_MESSAGE,
 } from '../mutations';
+import {
+  ASK_MODERATOR,
+  ALWAYS_ACCEPT,
+  ALWAYS_DENY,
+} from '../service';
 
-interface GuestUsersManagementPanelProps {
+interface GuestPolicyContainerProps {
+  noAutoApply?: boolean;
+  onPolicyChange?: (policy: string) => void;
+}
+
+interface GuestPolicyProps {
+  guestPolicy: string | null;
   guestLobbyMessage: string | null;
-  guestLobbyEnabled: boolean;
+  guestsWaiting: number;
+  noAutoApply: boolean;
+  onPolicyChange?: (policy: string) => void;
 }
 
 const intlMessages = defineMessages({
@@ -59,21 +79,45 @@ const intlMessages = defineMessages({
     id: 'app.textInput.sendLabel',
     description: 'Text input send button label',
   },
+  [ASK_MODERATOR()]: {
+    id: 'app.guest-policy.button.askModerator',
+    description: 'Ask moderator button label',
+  },
+  [ALWAYS_ACCEPT()]: {
+    id: 'app.guest-policy.button.alwaysAccept',
+    description: 'Always accept button label',
+  },
+  [ALWAYS_DENY()]: {
+    id: 'app.guest-policy.button.alwaysDeny',
+    description: 'Always deny button label',
+  },
+  feedbackMessage: {
+    id: 'app.guest-policy.feedbackMessage',
+    description: 'Feedback message for guest policy change',
+  },
 });
 
-const GuestUsersManagementPanel: React.FC<GuestUsersManagementPanelProps> = ({
-  guestLobbyEnabled,
+const GuestPolicy: React.FC<GuestPolicyProps> = ({
+  guestPolicy,
   guestLobbyMessage,
+  guestsWaiting,
+  noAutoApply,
+  onPolicyChange,
 }) => {
-  if (!guestLobbyEnabled) {
-    return null;
-  }
   const isGuestLobbyMessageEnabled = window.meetingClientSettings.public.app.enableGuestLobbyMessage;
   const intl = useIntl();
   const { isChrome } = browserInfo;
-  const [guestLobbyMessageChecked, setGuestLobbyMessageChecked] = React.useState(false);
-  const [message, setMessage] = React.useState(guestLobbyMessage);
+  const [guestLobbyMessageChecked, setGuestLobbyMessageChecked] = useState(false);
+  const [message, setMessage] = useState(guestLobbyMessage);
+  const [selectedPolicy, setSelectedPolicy] = useState(guestPolicy);
+  const [setPolicy] = useMutation(SET_POLICY);
   const [setLobbyMessage] = useMutation(SET_LOBBY_MESSAGE);
+  const isGuestLobbyEnabled = (selectedPolicy === ASK_MODERATOR())
+    || guestsWaiting > 0;
+
+  useEffect(() => {
+    setSelectedPolicy(guestPolicy);
+  }, [guestPolicy]);
 
   const setGuestLobbyMessage = useCallback((message: string) => {
     setLobbyMessage({
@@ -83,25 +127,46 @@ const GuestUsersManagementPanel: React.FC<GuestUsersManagementPanelProps> = ({
     });
   }, []);
 
-  const handleMessageChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
+  const handleMessageChange = useCallback((e: ChangeEvent<HTMLTextAreaElement>) => {
     setMessage(e.target.value);
-  };
+  }, [setMessage]);
 
-  const handleMessageKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleMessageKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === KEYS.ENTER && e.shiftKey === false) {
       e.preventDefault();
       setGuestLobbyMessage(message as string);
       setMessage('');
     }
-  };
+  }, [message, setGuestLobbyMessage, setMessage]);
+
+  const handleGuestPolicyChange = useCallback((event: SelectChangeEvent<unknown>) => {
+    const newPolicy = event.target.value as string;
+    if (noAutoApply) {
+      setSelectedPolicy(newPolicy);
+      if (onPolicyChange) {
+        onPolicyChange(newPolicy);
+      }
+    } else {
+      setPolicy({
+        variables: {
+          guestPolicy: newPolicy,
+        },
+      });
+      notify(
+        intl.formatMessage(intlMessages.feedbackMessage)
+        + intl.formatMessage(intlMessages[newPolicy]),
+        'success',
+      );
+    }
+  }, [setPolicy, noAutoApply, onPolicyChange, intl]);
 
   useEffect(() => {
     setGuestLobbyMessageChecked(!!guestLobbyMessage);
   }, [guestLobbyMessage]);
 
-  return (
+  const guestsLobbyMessageForm = useMemo(() => (
     <Styled.Panel isChrome={isChrome}>
-      {isGuestLobbyMessageEnabled && (
+      {isGuestLobbyMessageEnabled && isGuestLobbyEnabled && (
         <Styled.GuestLobbyMessageContainer>
           <Styled.SwitchTitle
             sx={{
@@ -161,8 +226,6 @@ const GuestUsersManagementPanel: React.FC<GuestUsersManagementPanelProps> = ({
                         padding: '8px',
                       }}
                       variant="contained"
-                      // disabled={disabled || partnerIsLoggedOut || chatSendMessageLoading}
-                      // type="submit"
                       data-test="sendMessageButton"
                       onClick={() => { setGuestLobbyMessage(message as string); }}
                     >
@@ -180,10 +243,52 @@ const GuestUsersManagementPanel: React.FC<GuestUsersManagementPanelProps> = ({
         </Styled.GuestLobbyMessageContainer>
       )}
     </Styled.Panel>
+  ), [
+    intl,
+    isChrome,
+    isGuestLobbyMessageEnabled,
+    isGuestLobbyEnabled,
+    guestLobbyMessageChecked,
+    message,
+  ]);
+
+  return (
+    <>
+      <Styled.GuestPolicyContainer>
+        <Styled.GuestPolicySelector
+          value={selectedPolicy}
+          IconComponent={ExpandMoreIcon}
+          onChange={handleGuestPolicyChange}
+        >
+          <MenuItem
+            value={ASK_MODERATOR()}
+            disabled={selectedPolicy === ASK_MODERATOR()}
+            data-test="askModerator"
+          >
+            {intl.formatMessage(intlMessages[ASK_MODERATOR()])}
+          </MenuItem>
+          <MenuItem
+            value={ALWAYS_ACCEPT()}
+            disabled={selectedPolicy === ALWAYS_ACCEPT()}
+            data-test="alwaysAccept"
+          >
+            {intl.formatMessage(intlMessages[ALWAYS_ACCEPT()])}
+          </MenuItem>
+          <MenuItem
+            value={ALWAYS_DENY()}
+            disabled={selectedPolicy === ALWAYS_DENY()}
+            data-test="alwaysDeny"
+          >
+            {intl.formatMessage(intlMessages[ALWAYS_DENY()])}
+          </MenuItem>
+        </Styled.GuestPolicySelector>
+      </Styled.GuestPolicyContainer>
+      {guestsLobbyMessageForm}
+    </>
   );
 };
 
-const GuestUsersManagementPanelContainer: React.FC = () => {
+const GuestPolicyContainer: React.FC<GuestPolicyContainerProps> = ({ noAutoApply = false, onPolicyChange }) => {
   const {
     data: guestWaitingUsersData,
     loading: guestWaitingUsersLoading,
@@ -212,12 +317,14 @@ const GuestUsersManagementPanelContainer: React.FC = () => {
   }
 
   return (
-    <GuestUsersManagementPanel
+    <GuestPolicy
+      guestPolicy={currentMeeting?.usersPolicies?.guestPolicy ?? null}
       guestLobbyMessage={currentMeeting?.usersPolicies?.guestLobbyMessage ?? null}
-      guestLobbyEnabled={(currentMeeting?.usersPolicies?.guestPolicy === 'ASK_MODERATOR')
-        || !!(guestWaitingUsersData?.user_guest?.length)}
+      guestsWaiting={guestWaitingUsersData?.user_guest?.length ?? 0}
+      noAutoApply={noAutoApply}
+      onPolicyChange={onPolicyChange}
     />
   );
 };
 
-export default GuestUsersManagementPanelContainer;
+export default memo(GuestPolicyContainer);
