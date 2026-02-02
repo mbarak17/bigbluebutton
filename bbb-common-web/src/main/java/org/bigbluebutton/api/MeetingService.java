@@ -18,11 +18,9 @@
 
 package org.bigbluebutton.api;
 
-import java.io.File;
-import java.io.IOException;
+import java.io.*;
 import java.net.MalformedURLException;
 import java.net.URI;
-import java.net.URL;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.concurrent.*;
@@ -62,10 +60,6 @@ import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.util.stream.Collectors;
-
 import org.springframework.data.domain.*;
 
 public class MeetingService implements MessageListener {
@@ -92,6 +86,9 @@ public class MeetingService implements MessageListener {
   private RedisStorageService storeService;
   private CallbackUrlService callbackUrlService;
   private SlidesGenerationProgressNotifier notifier;
+
+  private Boolean pluginManifestCacheEnabled;
+  private PluginUtils pluginUtils;
 
   private long usersTimeout;
   private int numPluginManifestsFetchingThreads;
@@ -379,58 +376,44 @@ public class MeetingService implements MessageListener {
     for (PluginManifest pluginManifest : m.getPluginManifests()) {
       String pluginManifestUrlString = pluginManifest.getUrl();
       log.info("Fetching plugin [{}].", pluginManifestUrlString);
+
       CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
         try {
-          URL url = new URL(pluginManifestUrlString);
-          String content;
-          try (BufferedReader in = new BufferedReader(new InputStreamReader(url.openStream()))) {
-            content = in.lines().collect(Collectors.joining("\n"));
-          }
-
-          // Parse the JSON content
-          JsonNode jsonNode = objectMapper.readTree(content);
+          String pluginManifestContent = pluginUtils.getRawPluginManifestContent(pluginManifest);
 
           // Validate checksum if any
-          String paramChecksum = pluginManifest.getChecksum();
-          if (!StringUtils.isEmpty(paramChecksum)) {
-            String hash = DigestUtils.sha256Hex(content);
-            if (!paramChecksum.equals(hash)) {
-              String clientErrorMessage = "Plugin's manifest.json checksum mismatch with that of the URL parameter. For more information, see bbb-web";
-              pluginsResult.put(pluginManifestUrlString, PluginUtils.createEmptyPluginObjectWithError(
-                      clientErrorMessage,
-                      pluginManifestUrlString
-              ));
-              log.info("Plugin's manifest.json checksum mismatch with that of the URL parameter for [{}].",
-                      pluginManifestUrlString);
-              log.info("Plugin {} is not going to be loaded", pluginManifestUrlString);
-              return;
-            }
+          String pluginManifestChecksum = pluginManifest.getChecksum();
+          if (!pluginUtils.isPluginManifestChecksumValid(pluginManifestContent, pluginManifestChecksum)) {
+            String clientErrorMessage = "Plugin's manifest.json checksum mismatch with that of the URL parameter. For more information, see bbb-web";
+            pluginsResult.put(pluginManifestUrlString, PluginUtils.createEmptyPluginObjectWithError(
+                    clientErrorMessage,
+                    pluginManifestUrlString
+            ));
+            log.info("Plugin's manifest.json checksum mismatch with that of the URL parameter for [{}].",
+                    pluginManifestUrlString);
+            log.info("Plugin {} is not going to be loaded", pluginManifestUrlString);
+            return;
           }
 
           // Get the "name" field
-          String pluginName;
-          if (jsonNode.has("name")) {
-            pluginName = jsonNode.get("name").asText();
-          } else {
-            throw new PluginMissingNameException(
-                    "For url " + pluginManifestUrlString + " there is no name field configured.",
-                    pluginManifestUrlString
-            );
-          }
+          String pluginName = pluginUtils.getPluginName(pluginManifestContent);
+          if (pluginName == null) throw new PluginMissingNameException(
+                  "For url " + pluginManifestUrlString + " there is no name field configured.",
+                  pluginManifestUrlString
+          );
 
-
-          String pluginKey = pluginName;
           HashMap<String, Object> manifestObject = new HashMap<>();
           manifestObject.put("url", pluginManifestUrlString);
           String manifestContent = PluginUtils.replaceMetadataParametersIntoManifestTemplate(
-                  pluginName, content, metadata, pluginMetadataParameter);
+                  pluginName, pluginManifestContent, metadata, pluginMetadataParameter);
 
           Map<String, Object> mappedManifestContent = objectMapper.readValue(manifestContent, new TypeReference<Map<String, Object>>() {});
           manifestObject.put("content", mappedManifestContent);
 
           Map<String, Object> manifestWrapper = new HashMap<>();
           manifestWrapper.put("manifest", manifestObject);
-          pluginsResult.put(pluginKey, manifestWrapper);
+          pluginsResult.put(pluginName, manifestWrapper);
+
         } catch (MalformedURLException e) {
           String clientErrorMessage = "Invalid URL/Malformed URl when processing a plugin. For more information, see bbb-web";
           pluginsResult.put(pluginManifestUrlString, PluginUtils.createEmptyPluginObjectWithError(
@@ -1595,4 +1578,11 @@ public class MeetingService implements MessageListener {
     this.notifier = notifier;
   }
 
+    public void setPluginManifestCacheEnabled(Boolean pluginManifestCacheEnabled) {
+        this.pluginManifestCacheEnabled = pluginManifestCacheEnabled;
+    }
+
+    public void setPluginUtils(PluginUtils pluginUtils) {
+        this.pluginUtils = pluginUtils;
+    }
 }
