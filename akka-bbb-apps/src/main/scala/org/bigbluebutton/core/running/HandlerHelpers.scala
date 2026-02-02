@@ -16,6 +16,25 @@ import org.bigbluebutton.core.util.TimeUtil
 
 trait HandlerHelpers extends SystemConfiguration {
 
+  def extractMainRoomInternalUserId(breakoutRoomUserId: String): String = {
+    val lastHyphenIdx = breakoutRoomUserId.lastIndexOf('-')
+    if (lastHyphenIdx == -1) breakoutRoomUserId else breakoutRoomUserId.substring(0, lastHyphenIdx)
+  }
+
+  def matchByBreakoutRoomExtUserId[T](breakoutRoomExtUserId: String, users: Vector[T])(extractInternalUserId: T => String): Vector[T] = {
+    // The external id of the user in the breakout is the internal id of the user in the main room appended by the room sequence
+    val mainRoomInternalUserId = extractMainRoomInternalUserId(breakoutRoomExtUserId)
+    users.filter(user => extractInternalUserId(user) == mainRoomInternalUserId)
+  }
+
+  def findUserInMainRoom(breakoutRoomExtUserId: String, users: Users2x): Option[UserState] = {
+    matchByBreakoutRoomExtUserId(breakoutRoomExtUserId, Users2x.findAll(users))(_.intId).headOption
+  }
+
+  def findUserInMainRoom(breakoutRoomExtUserId: String, users: RegisteredUsers): Vector[RegisteredUser] = {
+    matchByBreakoutRoomExtUserId(breakoutRoomExtUserId, RegisteredUsers.findAll(users))(_.id)
+  }
+
   def sendUserLeftFlagUpdatedEvtMsg(
       outGW:       OutMsgRouter,
       liveMeeting: LiveMeeting,
