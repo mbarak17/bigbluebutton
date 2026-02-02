@@ -69,6 +69,9 @@ public class Meeting {
 	private boolean record;
 	private boolean autoStartRecording = false;
 	private boolean allowStartStopRecording = false;
+	private String sharedNotesEditor = "etherpad";
+	private String sharedNotesInitialContentJsonUrl = "";
+	private Map<String, Object> sharedNotesInitialContentJson;
 	private boolean presentationConversionCacheEnabled = false;
 	private boolean recordFullDurationMedia = false;
 	private boolean haveRecordingMarks = false;
@@ -169,6 +172,8 @@ public class Meeting {
         record = builder.record;
         autoStartRecording = builder.autoStartRecording;
         allowStartStopRecording = builder.allowStartStopRecording;
+        sharedNotesEditor = builder.sharedNotesEditor;
+		sharedNotesInitialContentJsonUrl = builder.sharedNotesInitialContentJsonUrl;
 		presentationConversionCacheEnabled = builder.presentationConversionCacheEnabled;
         recordFullDurationMedia = builder.recordFullDurationMedia;
         webcamsOnlyForModerator = builder.webcamsOnlyForModerator;
@@ -673,6 +678,22 @@ public class Meeting {
 		return allowStartStopRecording;
 	}
 
+	public String getSharedNotesEditor() {
+		return sharedNotesEditor;
+	}
+
+	public String getSharedNotesInitialContentJsonUrl() {
+		return sharedNotesInitialContentJsonUrl;
+	}
+
+	public Map<String, Object> getSharedNotesInitialContentJson() {
+		return sharedNotesInitialContentJson;
+	}
+
+	public void setSharedNotesInitialContentJson(Map<String, Object> initialContentJson) {
+		sharedNotesInitialContentJson = initialContentJson;
+	}
+
 	public boolean isPresentationConversionCacheEnabled() {
 		return presentationConversionCacheEnabled;
 	}
@@ -994,6 +1015,8 @@ public class Meeting {
     	private boolean autoStartRecording;
     	private boolean recordFullDurationMedia;
         private boolean allowStartStopRecording;
+        private String sharedNotesEditor;
+		private String sharedNotesInitialContentJsonUrl;
         private boolean presentationConversionCacheEnabled;
         private boolean webcamsOnlyForModerator;
         private boolean multiUserWhiteboardEnabled;
@@ -1078,6 +1101,16 @@ public class Meeting {
 
     	public Builder withAllowStartStopRecording(boolean allow) {
     		this.allowStartStopRecording = allow;
+    		return this;
+    	}
+
+		public Builder withSharedNotesEditor(String type) {
+    		this.sharedNotesEditor = type;
+    		return this;
+    	}
+
+		public Builder withSharedNotesInitialContentJsonUrl(String initialContent) {
+    		this.sharedNotesInitialContentJsonUrl = initialContent;
     		return this;
     	}
 

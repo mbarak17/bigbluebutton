@@ -1,0 +1,34 @@
+{
+  "expressServer": {
+    "host": "127.0.0.1",
+    "port": 8787
+  },
+  "hocuspocusServer": {
+    "host": "127.0.0.1",
+    "port": 9001
+  },
+  "share": {
+    "tmpDirectory": "/tmp/pres-ann-dropbox"
+  },
+  "bbbWeb": {
+    "host": "127.0.0.1",
+    "port": "8090",
+    "presentationEndpoint": "bigbluebutton/presentation/",
+    "checkAuthorizationEndpoint": "bigbluebutton/connection/checkGraphqlAuthorization"
+  },
+  "log": {
+    "level": "info"
+  },
+  "redis": {
+    "host": "127.0.0.1",
+    "port": 6379,
+    "password": null,
+    "channels": {
+      "publish": "to-akka-apps-redis-channel",
+      "subscribe": [
+        "from-akka-apps-redis-channel",
+        "from-etherpad-redis-channel"
+      ]
+    }
+  }
+}
