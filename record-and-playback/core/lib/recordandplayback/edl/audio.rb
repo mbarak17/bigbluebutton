@@ -17,6 +17,9 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with BigBlueButton.  If not, see <http://www.gnu.org/licenses/>.
 
+require_relative './media_utils'
+require 'fileutils'
+
 module BigBlueButton
   module EDL
     module Audio
@@ -25,6 +28,7 @@ module BigBlueButton
       FFMPEG_WF_CODEC = 'libvorbis'
       FFMPEG_WF_ARGS = ['-c:a', FFMPEG_WF_CODEC, '-q:a', '2', '-f', 'ogg']
       WF_EXT = 'ogg'
+      MAX_AUDIO_GAP_FOR_RESAMPLE_MS = 60_000 # 1 minute
 
       def self.dump(edl)
         BigBlueButton.logger.debug "EDL Dump:"
@@ -99,10 +103,73 @@ module BigBlueButton
           BigBlueButton.logger.info "Removing corrupt audio files from EDL"
           edl.each do |event|
             if event[:audios]
-              event[:audios].reject! { |a| corrupt_audios.include?(a[:filename]) }
+              # Remove references to corrupt files from audioinfo as well
+              event[:audios].reject! do |a|
+                if corrupt_audios.include?(a[:filename])
+                  audioinfo.delete(a[:filename])
+                  true
+                else
+                  false
+                end
+              end
             end
           end
           dump(edl)
+        end
+
+        # Get a list of unique audio files that are still valid after corruption check
+        # These are the files that need to be resampled.
+        valid_original_filenames = audioinfo.keys.dup
+        if valid_original_filenames.any?
+          BigBlueButton.logger.info "Checking audio files for large PTS gaps."
+          audio_files_to_resample = []
+          valid_original_filenames.each do |audio_filename|
+            gap_details = BigBlueButton::EDL::MediaUtils.has_large_pts_gaps?(audio_filename, MAX_AUDIO_GAP_FOR_RESAMPLE_MS, 'a')
+            if gap_details
+              BigBlueButton.logger.info "Audio file '#{File.basename(audio_filename)}' identified with large PTS gap between #{gap_details[0].round(3)}s and #{gap_details[1].round(3)}s. Marking for resampling."
+              audio_files_to_resample << audio_filename
+            else
+              BigBlueButton.logger.debug "No large PTS gaps found in '#{File.basename(audio_filename)}'."
+            end
+          end
+
+          if audio_files_to_resample.any?
+            BigBlueButton.logger.info "Resampling #{audio_files_to_resample.length} audio file(s) with aresample=async=1000 due to large PTS gaps."
+            filename_update_map = resample_audio_files(audio_files_to_resample, output_basename)
+
+            # Update EDL to point to new .ogg files
+            if filename_update_map.any?
+              BigBlueButton.logger.info "Updating EDL with resampled audio filenames"
+              edl.each do |entry|
+                if entry[:audios]
+                  entry[:audios].each do |a|
+                    if filename_update_map.key?(a[:filename])
+                      a[:filename] = filename_update_map[a[:filename]]
+                    end
+                  end
+                end
+              end
+              dump(edl)
+            end
+          
+            # Update audioinfo with the new resampled files
+            BigBlueButton.logger.info "Updating audio information for resampled files"
+            filename_update_map.each_value do |new_filename|
+              # Remove original file info if it was resampled, to avoid using stale data
+              original_file_key = filename_update_map.key(new_filename)
+              audioinfo.delete(original_file_key) if original_file_key
+              
+              info = audio_info(new_filename)
+              if !info[:audio] || !info[:duration]
+                BigBlueButton.logger.warn "Resampled audio file #{new_filename} is corrupt or invalid. This should not happen."
+                raise "Resampled audio file #{new_filename} is corrupt or invalid after resampling."
+              else
+                audioinfo[new_filename] = info
+              end
+            end
+          else
+            BigBlueButton.logger.info "No audio files required resampling based on PTS gap analysis."
+          end
         end
 
         segment_files = []
@@ -233,6 +300,169 @@ module BigBlueButton
       end
 
       # The methods below should be considered private
+
+      # Resamples a list of audio files to OGG Vorbis into the output_basename directory.
+      # Returns a map of { original_filename => new_resampled_filename }.
+      def self.resample_audio_files(original_filenames_to_resample, output_dir_basename)
+        filename_update_map = {}
+        target_directory = File.dirname(output_dir_basename)
+
+        original_filenames_to_resample.each do |original_filename|
+          original_basename = File.basename(original_filename, '.*')
+          parts_dir = File.join(target_directory, "#{original_basename}_parts")
+          FileUtils.mkdir_p(parts_dir)
+
+          info = audio_info(original_filename)
+          if !info || !info[:duration]
+            BigBlueButton.logger.warn "Could not get duration for #{original_filename}. Skipping segmented resampling."
+            FileUtils.remove_entry_secure(parts_dir) if Dir.exist?(parts_dir)
+            next
+          end
+          original_total_duration_s = info[:duration] / 1000.0
+
+          output_filename_ogg = File.join(target_directory, "#{original_basename}_resampled.#{WF_EXT}")
+          BigBlueButton.logger.info "Segmented resampling for '#{original_filename}' (duration: #{original_total_duration_s}s). Output: '#{output_filename_ogg}'"
+
+          processing_segments = get_all_processing_segments(original_filename, 1_000, original_total_duration_s, 0.05)
+
+          if processing_segments.empty? || (processing_segments.length == 1 && processing_segments.first[:action] == :copy)
+             BigBlueButton.logger.info "No gaps requiring special handling found for '#{original_filename}'. Performing standard resampling."
+             resample_cmd = [*FFMPEG, '-i', original_filename,
+                             '-vn', '-acodec', FFMPEG_WF_CODEC, 
+                             '-af', 'aresample=async=1000', output_filename_ogg]
+             exitstatus = BigBlueButton.exec_ret(*resample_cmd)
+             if exitstatus != 0
+               BigBlueButton.logger.error "ffmpeg resampling failed for #{original_filename}, exit code #{exitstatus}."
+               raise "ffmpeg resampling failed for #{original_filename}, exit code #{exitstatus}"
+             else
+               filename_update_map[original_filename] = output_filename_ogg
+             end
+             FileUtils.remove_entry_secure(parts_dir) if Dir.exist?(parts_dir)
+             next
+          end
+
+          parts_to_concat = []
+          overall_success = true
+
+          processing_segments.each_with_index do |segment, index|
+            part_start_pts = segment[:start_pts]
+            part_end_pts = segment[:end_pts]
+            action = segment[:action]
+            part_duration = part_end_pts - part_start_pts
+
+            if part_duration <= 0.01
+              next
+            end
+
+            part_path = File.join(parts_dir, "#{original_basename}_part#{index + 1}.wav")
+
+            if action == :recode
+              # Generate silence
+              cmd_part = [*FFMPEG, '-y', '-f', 'lavfi', '-i', 'aevalsrc=0', '-t', part_duration.to_s]
+              cmd_part += ['-c:a', 'pcm_s16le', '-ar', '48000']
+              BigBlueButton.logger.info "Creating Part ##{index + 1} (SILENCE from #{part_start_pts.round(3)}s to #{part_end_pts.round(3)}s) for '#{original_filename}'"
+            else # :copy
+              cmd_part = [*FFMPEG, '-y', '-ss', part_start_pts.to_s, '-i', original_filename]
+              cmd_part += ['-vn', '-c:a', 'pcm_s16le', '-ar', '48000']
+              cmd_part += ['-af', "atrim=duration=#{part_duration}"]
+              BigBlueButton.logger.info "Creating Part ##{index + 1} (COPY from #{part_start_pts.round(3)}s) to #{part_end_pts.round(3)}s) for '#{original_filename}'"
+            end
+            cmd_part << part_path
+
+            exit_status_part = BigBlueButton.exec_ret(*cmd_part)
+            if exit_status_part == 0 && File.exist?(part_path)
+               parts_to_concat << part_path
+            else
+               if exit_status_part.nil?
+                 BigBlueButton.logger.error "ffmpeg process crashed or was killed for Part ##{index + 1} of #{original_filename}"
+               else
+                 BigBlueButton.logger.error "Failed to create Part ##{index + 1} for #{original_filename}, exit code #{exit_status_part}"
+               end
+               overall_success = false
+               break
+            end
+          end
+
+          if overall_success && parts_to_concat.any?
+             concat_list_path = File.join(parts_dir, "concat_list.txt")
+             File.open(concat_list_path, 'w') do |f|
+               parts_to_concat.each { |part_file| f.puts "file '#{File.absolute_path(part_file)}'" }
+             end
+             
+             cmd_concat = [*FFMPEG, '-y', '-f', 'concat', '-safe', '0', '-i', concat_list_path,
+                           '-vn', *FFMPEG_WF_ARGS, output_filename_ogg]
+             
+             exit_status_concat = BigBlueButton.exec_ret(*cmd_concat)
+             if exit_status_concat == 0 && File.exist?(output_filename_ogg)
+                filename_update_map[original_filename] = output_filename_ogg
+             else
+                BigBlueButton.logger.error "Concatenation failed for #{original_filename}"
+             end
+          else
+             BigBlueButton.logger.error "Segmented resampling failed for #{original_filename}"
+          end
+          
+          FileUtils.remove_entry_secure(parts_dir) if Dir.exist?(parts_dir)
+        end
+        filename_update_map
+      end
+
+      def self.get_all_processing_segments(filename, max_gap_ms, audio_total_duration_s, margin_s = 0.0)
+        pts_times = BigBlueButton::EDL::MediaUtils.get_packet_pts_times(filename, 'a')
+        return [{ start_pts: 0.0, end_pts: audio_total_duration_s, action: :copy }] if pts_times.nil? || pts_times.empty?
+
+        max_gap_seconds = max_gap_ms / 1000.0
+        recode_intervals = []
+
+        previous_pts = pts_times.first
+        pts_times.each do |current_pts|
+          if current_pts > previous_pts
+            gap = current_pts - previous_pts
+            if gap > max_gap_seconds
+              gap_start = [previous_pts - margin_s, 0.0].max
+              gap_end = current_pts + margin_s
+              recode_intervals << { start: gap_start, end: gap_end }
+            end
+          end
+          previous_pts = current_pts
+        end
+
+        recode_intervals.sort_by! { |r| r[:start] }
+        merged_recode_intervals = []
+        recode_intervals.each do |current_interval|
+          if merged_recode_intervals.empty?
+            merged_recode_intervals << current_interval
+          else
+            last_interval = merged_recode_intervals.last
+            if current_interval[:start] <= last_interval[:end] + 0.01
+              last_interval[:end] = [last_interval[:end], current_interval[:end]].max
+            else
+              merged_recode_intervals << current_interval
+            end
+          end
+        end
+
+        segments = []
+        last_processed_pts = 0.0
+        
+        merged_recode_intervals.each do |interval|
+          if interval[:start] > last_processed_pts + 0.01
+            segments << { start_pts: last_processed_pts, end_pts: interval[:start], action: :copy }
+          end
+          segments << { start_pts: interval[:start], end_pts: interval[:end], action: :recode }
+          last_processed_pts = interval[:end]
+        end
+
+        if last_processed_pts < audio_total_duration_s - 0.01
+          segments << { start_pts: last_processed_pts, end_pts: audio_total_duration_s, action: :copy }
+        end
+        
+        if segments.empty?
+           segments << { start_pts: 0.0, end_pts: audio_total_duration_s, action: :copy }
+        end
+
+        segments
+      end
 
       def self.audio_info(filename)
         IO.popen([*FFPROBE, filename]) do |probe|
